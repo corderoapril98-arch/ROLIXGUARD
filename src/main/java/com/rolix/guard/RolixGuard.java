@@ -3,6 +3,8 @@ package com.rolix.guard;
 import org.bukkit.ChatColor;
 import org.bukkit.GameMode;
 import org.bukkit.Material;
+import org.bukkit.command.Command;
+import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.event.Event;
 import org.bukkit.event.EventHandler;
@@ -19,38 +21,105 @@ import org.bukkit.event.server.ServerCommandEvent;
 import org.bukkit.inventory.ItemStack;
 import org.bukkit.plugin.java.JavaPlugin;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 
 public class RolixGuard extends JavaPlugin implements Listener {
 
     private static final String PREFIX = ChatColor.DARK_RED + "[RolixGUARD] " + ChatColor.RED;
 
-    // Commands that always switch to creative
     private static final Set<String> CREATIVE_COMMANDS = new HashSet<>(Arrays.asList(
             "gmc", "egmc", "creative", "ecreative"));
 
-    // Commands that take a gamemode argument
     private static final Set<String> GAMEMODE_COMMANDS = new HashSet<>(Arrays.asList(
             "gamemode", "gm", "egamemode", "egm", "gmode", "defaultgamemode"));
 
-    // Arguments that mean creative mode
     private static final Set<String> CREATIVE_ARGS = new HashSet<>(Arrays.asList(
             "creative", "c", "1"));
 
     @Override
     public void onEnable() {
+        saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
         for (Player p : getServer().getOnlinePlayers()) {
-            if (p.getGameMode() == GameMode.CREATIVE) {
+            if (p.getGameMode() == GameMode.CREATIVE && !hasCreativeAccess(p)) {
                 p.setGameMode(GameMode.SURVIVAL);
             }
         }
-        getLogger().info("RolixGUARD enabled - no command blocks, no creative mode.");
+        getLogger().info("RolixGUARD enabled - no command blocks, creative mode restricted.");
     }
 
-    // ---------- Command blocks ----------
+    // ---------- Access list ----------
+
+    private boolean hasCreativeAccess(Player p) {
+        return getConfig().getStringList("creative-allowed").contains(p.getUniqueId().toString());
+    }
+
+    private boolean isOwner(Player p) {
+        return getConfig().getStringList("owners").contains(p.getUniqueId().toString());
+    }
+
+    private void setCreativeAccess(UUID id, boolean allowed) {
+        List<String> list = new ArrayList<>(getConfig().getStringList("creative-allowed"));
+        String s = id.toString();
+        if (allowed && !list.contains(s)) {
+            list.add(s);
+        } else if (!allowed) {
+            list.remove(s);
+        }
+        getConfig().set("creative-allowed", list);
+        saveConfig();
+    }
+
+    // ---------- /lopr.command./gmc <true|false> [player] ----------
+
+    @Override
+    public boolean onCommand(CommandSender sender, Command cmd, String label, String[] args) {
+        if (sender instanceof Player && !isOwner((Player) sender)) {
+            sender.sendMessage(PREFIX + "You do not have access to this command.");
+            return true;
+        }
+        if (args.length < 1 || !(args[0].equalsIgnoreCase("true") || args[0].equalsIgnoreCase("false"))) {
+            sender.sendMessage(PREFIX + "Usage: /lopr.command./gmc <true|false> [player]");
+            return true;
+        }
+        boolean allow = args[0].equalsIgnoreCase("true");
+
+        Player target;
+        if (args.length >= 2) {
+            target = getServer().getPlayerExact(args[1]);
+            if (target == null) {
+                sender.sendMessage(PREFIX + "Player not found or not online: " + args[1]);
+                return true;
+            }
+        } else if (sender instanceof Player) {
+            target = (Player) sender;
+        } else {
+            sender.sendMessage(PREFIX + "Console usage: /lopr.command./gmc <true|false> <player>");
+            return true;
+        }
+
+        setCreativeAccess(target.getUniqueId(), allow);
+        if (allow) {
+            sender.sendMessage(ChatColor.GREEN + "[RolixGUARD] " + target.getName()
+                    + " now has creative access (/gmc enabled).");
+            target.sendMessage(ChatColor.GREEN + "[RolixGUARD] You now have access to creative mode.");
+        } else {
+            sender.sendMessage(PREFIX + target.getName() + " no longer has creative access.");
+            if (target.getGameMode() == GameMode.CREATIVE) {
+                target.setGameMode(GameMode.SURVIVAL);
+            }
+            target.sendMessage(PREFIX + "Your creative access was removed.");
+        }
+        getLogger().info(sender.getName() + " set creative access for " + target.getName() + " to " + allow);
+        return true;
+    }
+
+    // ---------- Command blocks (always blocked) ----------
 
     private static boolean isCommandBlock(Material m) {
         return m != null && m.name().contains("COMMAND_BLOCK");
@@ -116,15 +185,15 @@ public class RolixGuard extends JavaPlugin implements Listener {
         if (parts.length == 0 || parts[0].isEmpty()) {
             return false;
         }
-        String cmd = parts[0];
-        int colon = cmd.indexOf(':');
+        String c = parts[0];
+        int colon = c.indexOf(':');
         if (colon >= 0) {
-            cmd = cmd.substring(colon + 1); // strips minecraft: / essentials: etc.
+            c = c.substring(colon + 1);
         }
-        if (CREATIVE_COMMANDS.contains(cmd)) {
+        if (CREATIVE_COMMANDS.contains(c)) {
             return true;
         }
-        if (GAMEMODE_COMMANDS.contains(cmd)) {
+        if (GAMEMODE_COMMANDS.contains(c)) {
             for (int i = 1; i < parts.length; i++) {
                 if (CREATIVE_ARGS.contains(parts[i])) {
                     return true;
@@ -137,7 +206,7 @@ public class RolixGuard extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerCommand(PlayerCommandPreprocessEvent e) {
         Player p = e.getPlayer();
-        if (isCreativeCommand(e.getMessage())) {
+        if (isCreativeCommand(e.getMessage()) && !hasCreativeAccess(p)) {
             e.setCancelled(true);
             p.sendMessage(PREFIX + "You do not have access to creative mode.");
             getLogger().warning(p.getName() + " tried to use creative mode: " + e.getMessage()
@@ -158,10 +227,9 @@ public class RolixGuard extends JavaPlugin implements Listener {
         }
     }
 
-    // Safety net: catches every other way of entering creative (gmt, execute, other plugins...)
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onGameModeChange(PlayerGameModeChangeEvent e) {
-        if (e.getNewGameMode() == GameMode.CREATIVE) {
+        if (e.getNewGameMode() == GameMode.CREATIVE && !hasCreativeAccess(e.getPlayer())) {
             e.setCancelled(true);
             e.getPlayer().sendMessage(PREFIX + "You do not have access to creative mode.");
         }
@@ -170,7 +238,7 @@ public class RolixGuard extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.HIGHEST)
     public void onJoin(PlayerJoinEvent e) {
         Player p = e.getPlayer();
-        if (p.getGameMode() == GameMode.CREATIVE) {
+        if (p.getGameMode() == GameMode.CREATIVE && !hasCreativeAccess(p)) {
             p.setGameMode(GameMode.SURVIVAL);
             p.sendMessage(PREFIX + "Creative mode is disabled. You were set to survival.");
         }

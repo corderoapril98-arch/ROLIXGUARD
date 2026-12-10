@@ -1,0 +1,10 @@
+# RolixGUARD config
+
+# UUIDs of players who may run /lopr.command./gmc <true|false> [player].
+# The server console can always run it.
+# Find a UUID in the server log when the player joins:
+#   "UUID of player <name> is xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
+owners: []
+
+# UUIDs of players who currently have creative access (managed by the command).
+creative-allowed: []
