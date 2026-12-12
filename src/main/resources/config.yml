@@ -8,3 +8,15 @@ owners: []
 
 # UUIDs of players who currently have creative access (managed by the command).
 creative-allowed: []
+
+# Commands blocked for everyone (even OPs) except the owners listed above
+# and the server console. Write the command name without the "/".
+blocked-commands:
+  - lp
+  - luckperms
+  - eco
+  - economy
+  - eeco
+  - eeconomy
+  - op
+  - deop

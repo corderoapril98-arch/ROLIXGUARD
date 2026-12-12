@@ -119,6 +119,54 @@ public class RolixGuard extends JavaPlugin implements Listener {
         return true;
     }
 
+    // ---------- Restricted commands (/lp, /eco, /op, /deop ...) ----------
+
+    private static final List<String> DEFAULT_BLOCKED = Arrays.asList(
+            "lp", "luckperms", "eco", "economy", "eeco", "eeconomy", "op", "deop");
+
+    private List<String> blockedCommands() {
+        if (!getConfig().contains("blocked-commands")) {
+            return DEFAULT_BLOCKED;
+        }
+        List<String> out = new ArrayList<>();
+        for (String c : getConfig().getStringList("blocked-commands")) {
+            out.add(c.toLowerCase().trim());
+        }
+        return out;
+    }
+
+    private boolean isRestricted(String raw, int depth) {
+        String s = raw.trim().toLowerCase();
+        if (s.startsWith("/")) {
+            s = s.substring(1);
+        }
+        String[] parts = s.split("\\s+");
+        if (parts.length == 0 || parts[0].isEmpty()) {
+            return false;
+        }
+        String c = parts[0];
+        int colon = c.indexOf(':');
+        if (colon >= 0) {
+            c = c.substring(colon + 1);
+        }
+        if (blockedCommands().contains(c)) {
+            return true;
+        }
+        // /execute ... run <command>
+        if (c.equals("execute") && depth < 5) {
+            for (int i = 1; i < parts.length - 1; i++) {
+                if (parts[i].equals("run")) {
+                    StringBuilder inner = new StringBuilder();
+                    for (int j = i + 1; j < parts.length; j++) {
+                        inner.append(parts[j]).append(' ');
+                    }
+                    return isRestricted(inner.toString(), depth + 1);
+                }
+            }
+        }
+        return false;
+    }
+
     // ---------- Command blocks (always blocked) ----------
 
     private static boolean isCommandBlock(Material m) {
@@ -206,6 +254,13 @@ public class RolixGuard extends JavaPlugin implements Listener {
     @EventHandler(priority = EventPriority.LOWEST)
     public void onPlayerCommand(PlayerCommandPreprocessEvent e) {
         Player p = e.getPlayer();
+        if (!isOwner(p) && isRestricted(e.getMessage(), 0)) {
+            e.setCancelled(true);
+            p.sendMessage(PREFIX + "You do not have access to this command.");
+            getLogger().warning(p.getName() + " tried a restricted command: " + e.getMessage()
+                    + " (OP: " + p.isOp() + ")");
+            return;
+        }
         if (isCreativeCommand(e.getMessage()) && !hasCreativeAccess(p)) {
             e.setCancelled(true);
             p.sendMessage(PREFIX + "You do not have access to creative mode.");
